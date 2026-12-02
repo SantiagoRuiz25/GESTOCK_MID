@@ -8,11 +8,25 @@ import (
 
 func init() {
 	// 1. Usuarios, autenticación y sesiones
-	beego.Router("/v1/usuarios", &controllers.UsuariosController{}, "get:GetAll;post:Post")
-	beego.Router("/v1/usuarios/login", &controllers.UsuariosController{}, "post:Login")
-	beego.Router("/v1/usuarios/:id", &controllers.UsuariosController{}, "put:Put;delete:Delete")
-	beego.Router("/v1/sesiones", &controllers.UsuariosController{}, "get:GetActiveSessions")
-	beego.Router("/v1/logout/:id", &controllers.UsuariosController{}, "post:Logout")
+	beego.Router("/v1/usuarios", &controllers.AuthController{}, "get:ListarUsuarios;post:CrearUsuario")
+	beego.Router("/v1/usuarios/login", &controllers.AuthController{}, "post:Login")
+	beego.Router("/v1/usuarios/:id", &controllers.AuthController{}, "put:ActualizarUsuario;delete:DesactivarUsuario")
+	beego.Router("/v1/usuarios/:id/reactivar", &controllers.AuthController{}, "post:ReactivarUsuario")
+	beego.Router("/v1/sesiones", &controllers.AuthController{}, "get:Sesiones")
+	beego.Router("/v1/logout/:id", &controllers.AuthController{}, "post:CerrarSesion")
+
+	beego.Router("/v1/auth/login", &controllers.AuthController{}, "post:Login")
+	beego.Router("/v1/auth/recuperacion/solicitar", &controllers.AuthController{}, "post:SolicitarRecuperacion")
+	beego.Router("/v1/auth/recuperacion/verificar", &controllers.AuthController{}, "post:VerificarRecuperacion")
+	beego.Router("/v1/auth/recuperacion/restablecer", &controllers.AuthController{}, "post:RestablecerContrasena")
+	beego.Router("/v1/auth/verificacion/reenviar", &controllers.AuthController{}, "post:ReenviarActivacion")
+	beego.Router("/v1/auth/verificacion/confirmar", &controllers.AuthController{}, "post:ConfirmarActivacion")
+	beego.Router("/v1/auth/refresh", &controllers.AuthController{}, "post:Refresh")
+	beego.Router("/v1/auth/logout", &controllers.AuthController{}, "post:Logout")
+	beego.Router("/v1/usuarios/logout", &controllers.AuthController{}, "post:Logout")
+	beego.Router("/v1/usuarios/sesiones", &controllers.AuthController{}, "get:Sesiones")
+	beego.Router("/v1/usuarios/sesiones/otras", &controllers.AuthController{}, "delete:CerrarOtras")
+	beego.Router("/v1/usuarios/sesiones/:id", &controllers.AuthController{}, "delete:CerrarSesion")
 
 	// 2. Roles
 	beego.Router("/v1/roles", &controllers.RolMidController{}, "get:GetAll;post:Post")

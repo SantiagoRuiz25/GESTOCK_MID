@@ -15,7 +15,7 @@ import (
 	"github.com/beego/beego/v2/server/web"
 )
 
-const crudBodegaURL = "http://localhost:8081/v1/bodega"
+const crudBodegaURL = "http://127.0.0.1:8082/v1/bodega"
 
 type BodegasController struct {
 	web.Controller
@@ -101,7 +101,7 @@ func (c *BodegasController) reenviarPeticionDirecta(metodo string, sufijo string
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-		c.responderErrorBodega(http.StatusBadGateway, "Error de conexión con el servicio CRUD (8081)")
+		c.responderErrorBodega(http.StatusBadGateway, "Error de conexión con el servicio CRUD (8082)")
 		return
 	}
 	defer resp.Body.Close()
