@@ -11,7 +11,7 @@ import (
 	"GESTOCK_MID/models"
 )
 
-const urlBackendBodegas = "http://localhost:8081/v1/bodega"
+const urlBackendBodegas = "http://127.0.0.1:8082/v1/bodega"
 
 // Cliente HTTP configurado con un tiempo límite de espera
 var httpClientBodegas = &http.Client{
@@ -22,7 +22,7 @@ var httpClientBodegas = &http.Client{
 func GetAllBodegasService() ([]models.Bodegas, error) {
 	resp, err := httpClientBodegas.Get(urlBackendBodegas)
 	if err != nil {
-		return nil, errors.New("error de conexión con el servicio CRUD backend (puerto 8081)")
+		return nil, errors.New("error de conexión con el servicio CRUD backend (puerto 8082)")
 	}
 	defer resp.Body.Close()
 
@@ -46,7 +46,7 @@ func GetBodegaByIdService(id int) (*models.Bodegas, error) {
 	url := fmt.Sprintf("%s/%d", urlBackendBodegas, id)
 	resp, err := httpClientBodegas.Get(url)
 	if err != nil {
-		return nil, errors.New("error de conexión con el servicio CRUD backend (puerto 8081)")
+		return nil, errors.New("error de conexión con el servicio CRUD backend (puerto 8082)")
 	}
 	defer resp.Body.Close()
 
@@ -79,7 +79,7 @@ func CreateBodegaService(bodega *models.Bodegas) error {
 
 	resp, err := httpClientBodegas.Post(urlBackendBodegas, "application/json", bytes.NewBuffer(jsonBytes))
 	if err != nil {
-		return errors.New("error de conexión con el servicio CRUD backend (puerto 8081)")
+		return errors.New("error de conexión con el servicio CRUD backend (puerto 8082)")
 	}
 	defer resp.Body.Close()
 
@@ -107,7 +107,7 @@ func UpdateBodegaService(id int, bodega *models.Bodegas) error {
 
 	resp, err := httpClientBodegas.Do(req)
 	if err != nil {
-		return errors.New("error de conexión con el servicio CRUD backend (puerto 8081)")
+		return errors.New("error de conexión con el servicio CRUD backend (puerto 8082)")
 	}
 	defer resp.Body.Close()
 
@@ -129,7 +129,7 @@ func DeleteBodegaService(id int) error {
 
 	resp, err := httpClientBodegas.Do(req)
 	if err != nil {
-		return errors.New("error de conexión con el servicio CRUD backend (puerto 8081)")
+		return errors.New("error de conexión con el servicio CRUD backend (puerto 8082)")
 	}
 	defer resp.Body.Close()
 

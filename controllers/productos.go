@@ -1,7 +1,6 @@
 package controllers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,19 +14,11 @@ import (
 	beego "github.com/beego/beego/v2/server/web"
 )
 
-const crudProductoURL = "http://localhost:8081/v1/productos"
-
 type ProductosController struct {
 	beego.Controller
 }
 
 func (c *ProductosController) GetAll() {
-	if _, _, err := services.SolicitarProductoParaCliente(
-		c.Ctx.Request.Context(), http.MethodGet, 0, nil,
-	); err != nil {
-		c.reenviarProductoDirecto(http.MethodGet, "", nil)
-		return
-	}
 	c.enviarAlCRUD(http.MethodGet, 0)
 }
 
@@ -88,34 +79,6 @@ func (c *ProductosController) enviarAlCRUD(metodo string, id int64) {
 
 	c.Ctx.Output.SetStatus(estado)
 	c.Data["json"] = datos
-	_ = c.ServeJSON()
-}
-
-func (c *ProductosController) reenviarProductoDirecto(metodo string, sufijo string, cuerpo []byte) {
-	idStr := c.Ctx.Input.Param(":id")
-	if idStr != "" && sufijo == "" {
-		sufijo = "/" + idStr
-	}
-
-	req, err := http.NewRequest(metodo, crudProductoURL+sufijo, bytes.NewBuffer(cuerpo))
-	if err != nil {
-		c.responderError(http.StatusInternalServerError, "Error al preparar la petición al CRUD")
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		c.responderError(http.StatusBadGateway, "Error de conexión con el servicio CRUD backend (puerto 8081)")
-		return
-	}
-	defer resp.Body.Close()
-
-	var resultado interface{}
-	_ = json.NewDecoder(resp.Body).Decode(&resultado)
-	c.Ctx.Output.SetStatus(resp.StatusCode)
-	c.Data["json"] = resultado
 	_ = c.ServeJSON()
 }
 
