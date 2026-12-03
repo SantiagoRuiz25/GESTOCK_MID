@@ -73,11 +73,12 @@ func (c *AuthController) Login() {
 	ctx := c.Ctx.Request.Context()
 	var cuenta models.Cuenta
 	var hash string
+	var permisos pq.StringArray
 	err = db.QueryRowContext(ctx, `
-		SELECT u.id, u.nombre, u.correo, r.nombre, r.id, u.activo, u.contrasena_hash
+		SELECT u.id, u.nombre, u.correo, r.nombre, r.id, u.activo, u.contrasena_hash, u.permisos_modulos
 		FROM seguridad.usuario u JOIN seguridad.rol r ON r.id = u.id_rol
 		WHERE u.correo = $1 AND u.activo`, strings.ToLower(strings.TrimSpace(datos.Email))).
-		Scan(&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID, &cuenta.Activo, &hash)
+		Scan(&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID, &cuenta.Activo, &hash, &permisos)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		c.falloBD(err)
 		return
@@ -123,6 +124,8 @@ func (c *AuthController) Login() {
 		c.fallo(http.StatusUnauthorized, "Credenciales incorrectas.")
 		return
 	}
+	cuenta.Permisos = permisosEfectivos(cuenta.Rol, permisos)
+	cuenta.PermisosPersonalizados = cuenta.Rol != "Administrador" && permisos != nil
 	c.responder(http.StatusOK, map[string]any{"accessToken": acceso, "refreshToken": refresh, "usuario": cuenta})
 }
 
@@ -244,7 +247,7 @@ func (c *AuthController) ListarUsuarios() {
 	}
 	rows, err := db.QueryContext(c.Ctx.Request.Context(), `
 		SELECT u.id, u.nombre, u.correo, r.nombre, r.id, u.activo,
-		       u.verificacion_pendiente, u.correo_verificado_en,
+		       u.verificacion_pendiente, u.correo_verificado_en, u.permisos_modulos,
 		       (SELECT count(*) FROM seguridad.sesion s WHERE s.id_usuario = u.id
 		          AND s.revocada_en IS NULL AND s.expira_en > now())
 		FROM seguridad.usuario u JOIN seguridad.rol r ON r.id = u.id_rol ORDER BY u.id`)
@@ -262,11 +265,14 @@ func (c *AuthController) ListarUsuarios() {
 	cuentas := []usuarioGestion{}
 	for rows.Next() {
 		var cuenta usuarioGestion
+		var permisos pq.StringArray
 		if err := rows.Scan(&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID,
-			&cuenta.Activo, &cuenta.VerificacionPendiente, &cuenta.CorreoVerificadoEn, &cuenta.SesionesActivas); err != nil {
+			&cuenta.Activo, &cuenta.VerificacionPendiente, &cuenta.CorreoVerificadoEn, &permisos, &cuenta.SesionesActivas); err != nil {
 			c.falloBD(err)
 			return
 		}
+		cuenta.Permisos = permisosEfectivos(cuenta.Rol, permisos)
+		cuenta.PermisosPersonalizados = cuenta.Rol != "Administrador" && permisos != nil
 		cuentas = append(cuentas, cuenta)
 	}
 	if err := rows.Err(); err != nil {
@@ -409,7 +415,11 @@ func (c *AuthController) ActualizarUsuario() {
 	if !ok {
 		return
 	}
-	var datos models.AltaCuenta
+	var datos struct {
+		models.AltaCuenta
+		Personalizar *bool    `json:"personalizar_permisos"`
+		Permisos     []string `json:"permisos"`
+	}
 	if json.Unmarshal(c.Ctx.Input.RequestBody, &datos) != nil || (datos.RolID <= 0 && strings.TrimSpace(datos.Rol) == "") {
 		c.fallo(http.StatusBadRequest, "Indica un nombre, correo y rol válidos.")
 		return
@@ -420,9 +430,18 @@ func (c *AuthController) ActualizarUsuario() {
 		return
 	}
 	var cuenta models.Cuenta
+	var permisos pq.StringArray
+	if datos.Personalizar != nil && *datos.Personalizar {
+		if !permisosValidos(datos.Permisos) || datos.Permisos == nil {
+			c.fallo(http.StatusBadRequest, "Los permisos seleccionados no son válidos.")
+			return
+		}
+		permisos = pq.StringArray(datos.Permisos)
+	}
 	err := db.QueryRowContext(c.Ctx.Request.Context(), `
 		WITH editado AS (
 			UPDATE seguridad.usuario u SET nombre = $2, correo = $3, id_rol = r.id,
+ permisos_modulos = CASE WHEN r.nombre = 'Administrador' THEN NULL WHEN $6 THEN $7::text[] WHEN r.id <> u.id_rol THEN NULL ELSE u.permisos_modulos END,
 			  activo = CASE WHEN u.correo <> $3 THEN false ELSE u.activo END,
 			  verificacion_pendiente = CASE WHEN u.correo <> $3 THEN (u.activo OR u.verificacion_pendiente) ELSE u.verificacion_pendiente END,
 			  correo_verificado_en = CASE WHEN u.correo <> $3 THEN NULL ELSE u.correo_verificado_en END,
@@ -441,7 +460,7 @@ func (c *AuthController) ActualizarUsuario() {
 			DELETE FROM seguridad.recuperacion_contrasena
 			WHERE id_usuario IN (SELECT id FROM editado WHERE NOT activo)
 		)
-		SELECT id, nombre, correo, rol, rol_id, activo FROM editado`, id, nombre, correo, datos.RolID, strings.TrimSpace(datos.Rol)).
+		SELECT id, nombre, correo, rol, rol_id, activo FROM editado`, id, nombre, correo, datos.RolID, strings.TrimSpace(datos.Rol), datos.Personalizar != nil, permisos).
 		Scan(&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID, &cuenta.Activo)
 	var pgError *pq.Error
 	switch {

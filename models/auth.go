@@ -14,12 +14,14 @@ import (
 var ErrDatosUsuario = errors.New("nombre, correo, rol o contraseña inválidos")
 
 type Cuenta struct {
-	ID     int    `json:"id"`
-	Nombre string `json:"nombre"`
-	Email  string `json:"email"`
-	Rol    string `json:"rol"`
-	RolID  int    `json:"rol_id"`
-	Activo bool   `json:"activo"`
+	ID                     int      `json:"id"`
+	Nombre                 string   `json:"nombre"`
+	Email                  string   `json:"email"`
+	Rol                    string   `json:"rol"`
+	RolID                  int      `json:"rol_id"`
+	Activo                 bool     `json:"activo"`
+	Permisos               []string `json:"permisos"`
+	PermisosPersonalizados bool     `json:"permisos_personalizados"`
 }
 
 type AltaCuenta struct {
