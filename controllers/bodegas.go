@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"GESTOCK_MID/models"
 	"GESTOCK_MID/services"
 
 	"github.com/beego/beego/v2/server/web"
@@ -41,15 +40,7 @@ func (c *BodegasController) GetById() {
 }
 
 func (c *BodegasController) Post() {
-	var bodega models.Bodegas
-	if err := json.Unmarshal(c.Ctx.Input.RequestBody, &bodega); err != nil {
-		c.responderErrorBodega(http.StatusBadRequest, "El formato del JSON recibido es inválido: "+err.Error())
-		return
-	}
-	if bodega.Nombre == "" || bodega.Codigo == 0 {
-		c.responderErrorBodega(http.StatusBadRequest, "Los campos 'nombre' y 'codigo' son obligatorios")
-		return
-	}
+	// El CRUD valida el JSON y asigna el código mediante PostgreSQL.
 	c.enviarBodegaAlCRUD(http.MethodPost, 0)
 }
 
