@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -21,6 +22,7 @@ type productoPanel struct {
 
 type bodegaPanel struct {
 	ID        int    `json:"id_bodega"`
+	IDEmpresa *int   `json:"id_empresa"`
 	Nombre    string `json:"nombre"`
 	Capacidad int64  `json:"capacidad_maxima"`
 	Activo    bool   `json:"activo"`
@@ -66,14 +68,19 @@ type ResumenPanel struct {
 	OcupacionPorcentaje *float64          `json:"ocupacion_porcentaje"`
 	UsuariosActivos     int               `json:"usuarios_activos"`
 	EmpresasActivas     []empresaPanel    `json:"empresas_activas"`
+	BodegasDisponibles  []bodegaPanel     `json:"bodegas_disponibles"`
+	BodegasSinEmpresa   int               `json:"bodegas_sin_empresa"`
 	AlertasStock        []alertaPanel     `json:"alertas_stock"`
 	UltimosMovimientos  []movimientoPanel `json:"ultimos_movimientos"`
 }
 
-func ObtenerResumenPanel(ctx context.Context) (ResumenPanel, error) {
+var ErrFiltroPanel = errors.New("empresa o bodega no válida o inactiva")
+
+func ObtenerResumenPanel(ctx context.Context, empresaID, bodegaID int) (ResumenPanel, error) {
 	resumen := ResumenPanel{
-		EmpresasActivas: make([]empresaPanel, 0),
-		AlertasStock:    make([]alertaPanel, 0),
+		EmpresasActivas:    make([]empresaPanel, 0),
+		AlertasStock:       make([]alertaPanel, 0),
+		BodegasDisponibles: make([]bodegaPanel, 0),
 	}
 
 	productos, err := leerCatalogo[productoPanel](ctx, "/v1/productos")
@@ -88,13 +95,44 @@ func ObtenerResumenPanel(ctx context.Context) (ResumenPanel, error) {
 	if err != nil {
 		return resumen, err
 	}
-	actividad, err := obtenerActividadPanel(ctx)
+	empresaValida := empresaID == 0
+	for _, empresa := range empresas {
+		if empresa.Activo && empresa.ID == empresaID {
+			empresaValida = true
+		}
+	}
+	if !empresaValida {
+		return resumen, ErrFiltroPanel
+	}
+	bodegaValida := bodegaID == 0
+	for _, b := range bodegas {
+		if !b.Activo {
+			continue
+		}
+		if b.IDEmpresa == nil {
+			resumen.BodegasSinEmpresa++
+		}
+		if empresaID != 0 && (b.IDEmpresa == nil || *b.IDEmpresa != empresaID) {
+			continue
+		}
+		resumen.BodegasDisponibles = append(resumen.BodegasDisponibles, b)
+		if b.ID == bodegaID {
+			bodegaValida = true
+		}
+	}
+	if !bodegaValida {
+		return resumen, ErrFiltroPanel
+	}
+	actividad, err := obtenerActividadPanel(ctx, empresaID, bodegaID)
 	if err != nil {
 		return resumen, err
 	}
 
 	bodegasPorID := make(map[int]bodegaPanel, len(bodegas))
 	for _, bodega := range bodegas {
+		if !bodega.Activo || (empresaID != 0 && (bodega.IDEmpresa == nil || *bodega.IDEmpresa != empresaID)) || (bodegaID != 0 && bodega.ID != bodegaID) {
+			continue
+		}
 		bodegasPorID[bodega.ID] = bodega
 		if bodega.Activo {
 			resumen.BodegasActivas++
@@ -109,6 +147,9 @@ func ObtenerResumenPanel(ctx context.Context) (ResumenPanel, error) {
 			continue
 		}
 
+		if _, ok := bodegasPorID[producto.IDBodega]; !ok {
+			continue
+		}
 		resumen.ProductosActivos++
 		resumen.ValorInventario += producto.Precio * float64(producto.Stock)
 
@@ -148,19 +189,21 @@ func ObtenerResumenPanel(ctx context.Context) (ResumenPanel, error) {
 	resumen.UltimosMovimientos = actividad.UltimosMovimientos
 	for i := range resumen.UltimosMovimientos {
 		movimiento := &resumen.UltimosMovimientos[i]
-		movimiento.Producto = productosPorID[movimiento.IDProducto]
+		if movimiento.Producto == "" {
+			movimiento.Producto = productosPorID[movimiento.IDProducto]
+		}
 	}
 
 	return resumen, nil
 }
 
-func obtenerActividadPanel(ctx context.Context) (actividadPanel, error) {
+func obtenerActividadPanel(ctx context.Context, empresaID, bodegaID int) (actividadPanel, error) {
 	var respuesta struct {
 		Success bool            `json:"Success"`
 		Data    *actividadPanel `json:"Data"`
 	}
 
-	estado, datos, err := solicitarCRUD(ctx, http.MethodGet, "/v1/panel/actividad", 0, nil)
+	estado, datos, err := solicitarCRUD(ctx, http.MethodGet, fmt.Sprintf("/v1/panel/actividad?empresa_id=%d&bodega_id=%d", empresaID, bodegaID), 0, nil)
 	if err != nil {
 		return actividadPanel{}, fmt.Errorf("consultar actividad: %w", err)
 	}

@@ -225,7 +225,7 @@ func (c *AuthController) CrearUsuario() {
 	var pgError *pq.Error
 	switch {
 	case errors.Is(err, models.ErrDatosUsuario):
-		c.fallo(http.StatusBadRequest, "Verifica el nombre, correo, rol y la contraseña de 8 a 72 bytes.")
+		c.fallo(http.StatusBadRequest, "Verifica el nombre, correo, rol y contraseña: mínimo 8 caracteres, mayúscula, minúscula, número y símbolo (máximo 72 bytes).")
 	case errors.As(err, &pgError) && pgError.Code == "23505":
 		c.fallo(http.StatusConflict, "Ya existe una cuenta con ese correo.")
 	case err != nil:

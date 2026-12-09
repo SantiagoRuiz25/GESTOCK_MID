@@ -151,8 +151,8 @@ func (c *AuthController) RestablecerContrasena() {
 		Token    string `json:"resetToken"`
 		Password string `json:"password"`
 	}
-	if json.Unmarshal(c.Ctx.Input.RequestBody, &datos) != nil || len(datos.Token) != 64 || len(datos.Password) < 8 || len(datos.Password) > 72 {
-		c.fallo(http.StatusBadRequest, "Usa una contraseña de 8 a 72 bytes y un código vigente.")
+	if json.Unmarshal(c.Ctx.Input.RequestBody, &datos) != nil || len(datos.Token) != 64 || !models.ValidarClaveNueva(datos.Password) {
+		c.fallo(http.StatusBadRequest, "Usa mínimo 8 caracteres, una mayúscula, una minúscula, un número y un símbolo (máximo 72 bytes), y un código vigente.")
 		return
 	}
 	db, err := orm.GetDB()
