@@ -66,7 +66,8 @@ func permisosValidos(lista []string) bool {
 
 func permisoRuta(path, metodo string) (string, bool) {
 	switch path {
-	case "/v1/auth/login", "/v1/usuarios/login", "/v1/auth/refresh",
+	case "/v1/auth/login", "/v1/auth/google/desafio", "/v1/auth/google/login", "/v1/usuarios/login", "/v1/auth/refresh",
+		"/v1/auth/logout", "/v1/usuarios/logout",
 		"/v1/auth/recuperacion/solicitar", "/v1/auth/recuperacion/verificar", "/v1/auth/recuperacion/restablecer",
 		"/v1/auth/verificacion/reenviar", "/v1/auth/verificacion/confirmar":
 		if metodo == http.MethodPost {
@@ -74,7 +75,7 @@ func permisoRuta(path, metodo string) (string, bool) {
 		}
 	}
 	switch path {
-	case "/v1/auth/logout", "/v1/usuarios/logout", "/v1/sesiones", "/v1/usuarios/sesiones":
+	case "/v1/sesiones", "/v1/usuarios/sesiones":
 		return "", true
 	}
 	if strings.HasPrefix(path, "/v1/usuarios/sesiones/") || strings.HasPrefix(path, "/v1/logout/") {

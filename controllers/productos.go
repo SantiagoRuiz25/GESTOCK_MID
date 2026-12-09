@@ -2,13 +2,11 @@ package controllers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 	"strconv"
 
-	"GESTOCK_MID/models"
 	"GESTOCK_MID/services"
 
 	beego "github.com/beego/beego/v2/server/web"
@@ -27,22 +25,7 @@ func (c *ProductosController) GetById() {
 }
 
 func (c *ProductosController) Post() {
-	var producto models.Producto
-	bodyBytes := c.Ctx.Input.RequestBody
-	var err error
-	if len(bodyBytes) == 0 && c.Ctx.Request.Body != nil {
-		err = json.NewDecoder(c.Ctx.Request.Body).Decode(&producto)
-	} else {
-		err = json.Unmarshal(bodyBytes, &producto)
-	}
-	if err != nil {
-		c.responderError(http.StatusBadRequest, "El formato del JSON recibido es inválido: "+err.Error())
-		return
-	}
-	if producto.Nombre == "" || producto.Codigo == "" {
-		c.responderError(http.StatusBadRequest, "Los campos 'nombre' y 'codigo' son obligatorios")
-		return
-	}
+	// El CRUD valida los campos; PostgreSQL asigna el código definitivo.
 	c.enviarAlCRUD(http.MethodPost, 0)
 }
 

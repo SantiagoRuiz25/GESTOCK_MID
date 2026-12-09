@@ -46,7 +46,7 @@ func CrearCuentaPendiente(ctx context.Context, datos AltaCuenta, codigoHash stri
 func crearCuenta(ctx context.Context, datos AltaCuenta, codigoHash string) (Cuenta, error) {
 	var cuenta Cuenta
 	nombre, correo, valido := NormalizarIdentidad(datos.Nombre, datos.Email)
-	if !valido || len(datos.Password) < 8 || len(datos.Password) > 72 {
+	if !valido || !ValidarClaveNueva(datos.Password) {
 		return cuenta, ErrDatosUsuario
 	}
 	rol := strings.TrimSpace(datos.Rol)
@@ -96,5 +96,5 @@ func NormalizarIdentidad(nombre, correo string) (string, string, bool) {
 	correo = strings.ToLower(strings.TrimSpace(correo))
 	direccion, err := mail.ParseAddress(correo)
 	return nombre, correo, nombre != "" && len(nombre) <= 200 && len(correo) <= 254 &&
-		err == nil && direccion.Address == correo
+		err == nil && direccion.Address == correo && CorreoFormatoValido(correo)
 }
