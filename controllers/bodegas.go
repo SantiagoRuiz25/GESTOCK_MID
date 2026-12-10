@@ -1,9 +1,7 @@
 package controllers
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -13,8 +11,6 @@ import (
 
 	"github.com/beego/beego/v2/server/web"
 )
-
-const crudBodegaURL = "http://127.0.0.1:8082/v1/bodega"
 
 type BodegasController struct {
 	web.Controller
@@ -26,12 +22,6 @@ type BodegaController struct {
 }
 
 func (c *BodegasController) GetAll() {
-	if _, _, err := services.SolicitarBodega(
-		c.Ctx.Request.Context(), http.MethodGet, 0, nil,
-	); err != nil {
-		c.reenviarPeticionDirecta(http.MethodGet, "", nil)
-		return
-	}
 	c.enviarBodegaAlCRUD(http.MethodGet, 0)
 }
 
@@ -77,30 +67,6 @@ func (c *BodegasController) enviarBodegaAlCRUD(metodo string, id int64) {
 
 	c.Ctx.Output.SetStatus(estado)
 	c.Data["json"] = datos
-	_ = c.ServeJSON()
-}
-
-func (c *BodegasController) reenviarPeticionDirecta(metodo string, sufijo string, cuerpo []byte) {
-	url := crudBodegaURL + sufijo
-	req, err := http.NewRequest(metodo, url, bytes.NewBuffer(cuerpo))
-	if err != nil {
-		c.responderErrorBodega(http.StatusInternalServerError, "Error al preparar la petición al CRUD")
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		c.responderErrorBodega(http.StatusBadGateway, "Error de conexión con el servicio CRUD (8082)")
-		return
-	}
-	defer resp.Body.Close()
-
-	var resultado interface{}
-	_ = json.NewDecoder(resp.Body).Decode(&resultado)
-	c.Ctx.Output.SetStatus(resp.StatusCode)
-	c.Data["json"] = resultado
 	_ = c.ServeJSON()
 }
 

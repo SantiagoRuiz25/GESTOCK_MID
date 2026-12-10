@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"GESTOCK_MID/ambito"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -48,7 +49,16 @@ func (c *CategoriasController) Post() {
 		return
 	}
 
-	categoria, err := models.CrearCategoria(c.Ctx.Request.Context(), nombre)
+	a := ambito.De(c.Ctx.Request.Context())
+	empresa := a.Empresa
+	if a.Super {
+		var datos struct {
+			Empresa int `json:"empresa_id"`
+		}
+		_ = json.Unmarshal(c.Ctx.Input.RequestBody, &datos)
+		empresa = datos.Empresa
+	}
+	categoria, err := models.CrearCategoria(c.Ctx.Request.Context(), nombre, empresa)
 	if err != nil {
 		c.errorCategoria(err)
 		return

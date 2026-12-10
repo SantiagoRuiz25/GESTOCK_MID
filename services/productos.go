@@ -1,8 +1,10 @@
 package services
 
 import (
+	"GESTOCK_MID/ambito"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,6 +32,13 @@ func solicitarCRUD(ctx context.Context, metodo string, ruta string, id int64, cu
 		base = "http://127.0.0.1:8082"
 	}
 
+	a := ambito.De(ctx)
+	if !a.Super && a.Empresa <= 0 {
+		return 0, nil, fmt.Errorf("ámbito autenticado requerido")
+	}
+	if a.Empresa > 0 && !a.Super {
+		ruta = "/v1/tenant" + strings.TrimPrefix(ruta, "/v1")
+	}
 	url := base + ruta
 	if id > 0 {
 		url += "/" + strconv.FormatInt(id, 10)
@@ -40,6 +49,10 @@ func solicitarCRUD(ctx context.Context, metodo string, ruta string, id int64, cu
 		return 0, nil, err
 	}
 	peticion.Header.Set("Accept", "application/json")
+	peticion.Header.Set("X-Gestock-Usuario", base64.StdEncoding.EncodeToString([]byte(a.Nombre)))
+	if a.Empresa > 0 && !a.Super {
+		peticion.Header.Set("X-Gestock-Empresa", strconv.Itoa(a.Empresa))
+	}
 	if metodo == http.MethodPost || metodo == http.MethodPut {
 		peticion.Header.Set("Content-Type", "application/json")
 	}
