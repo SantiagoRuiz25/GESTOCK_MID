@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"GESTOCK_MID/ambito"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -173,7 +174,7 @@ func (c *AuthController) ReactivarUsuario() {
 	defer tx.Rollback()
 	var correo string
 	err = tx.QueryRowContext(ctx, `SELECT correo FROM seguridad.usuario
-		WHERE id = $1 AND NOT activo AND NOT verificacion_pendiente FOR UPDATE`, id).Scan(&correo)
+		WHERE id = $1 AND NOT es_superadmin AND ($2 OR (id_empresa=$3 AND id_rol NOT IN (SELECT id FROM seguridad.rol WHERE nombre='Administrador'))) AND NOT activo AND NOT verificacion_pendiente FOR UPDATE`, id, ambito.De(ctx).Super, ambito.De(ctx).Empresa).Scan(&correo)
 	if err != nil {
 		<-enviosRecuperacion
 		if errors.Is(err, sql.ErrNoRows) {

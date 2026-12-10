@@ -27,6 +27,10 @@ func EnviarCorreoActivacion(destinatario, codigo string) error {
 		fmt.Sprintf("Tu codigo de activacion de Gestock es: %s\r\nVence en 10 minutos. Si no solicitaste una cuenta, ignora este correo.", codigo))
 }
 
+func EnviarCorreoLogin(destinatario, codigo string) error {
+	return enviarCorreo(destinatario, "Gestock - Codigo de inicio de sesion", fmt.Sprintf("Tu codigo de inicio de sesion de Gestock es: %s\r\nVence en 10 minutos. No compartas este codigo. Si no lo solicitaste, revisa la seguridad de tu cuenta.", codigo))
+}
+
 func EnviarCorreoPrueba(destinatario string) error {
 	return enviarCorreo(destinatario, "Gestock - Prueba SMTP",
 		"El MID de Gestock ha enviado este mensaje de prueba correctamente.")

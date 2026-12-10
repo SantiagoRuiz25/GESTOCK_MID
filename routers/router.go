@@ -7,6 +7,7 @@ import (
 )
 
 func init() {
+	beego.Router("/v1/panel/resumen", &controllers.PanelController{}, "get:GetResumen")
 	// 1. Usuarios, autenticación y sesiones
 	beego.Router("/v1/usuarios", &controllers.AuthController{}, "get:ListarUsuarios;post:CrearUsuario")
 	beego.Router("/v1/usuarios/login", &controllers.AuthController{}, "post:Login")
@@ -16,6 +17,7 @@ func init() {
 	beego.Router("/v1/logout/:id", &controllers.AuthController{}, "post:CerrarSesion")
 
 	beego.Router("/v1/auth/login", &controllers.AuthController{}, "post:Login")
+	beego.Router("/v1/auth/login/confirmar", &controllers.AuthController{}, "post:ConfirmarLogin")
 	beego.Router("/v1/auth/recuperacion/solicitar", &controllers.AuthController{}, "post:SolicitarRecuperacion")
 	beego.Router("/v1/auth/recuperacion/verificar", &controllers.AuthController{}, "post:VerificarRecuperacion")
 	beego.Router("/v1/auth/recuperacion/restablecer", &controllers.AuthController{}, "post:RestablecerContrasena")

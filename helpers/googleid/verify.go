@@ -23,6 +23,7 @@ var ErrInvalid = errors.New("credencial de Google inválida")
 var ErrUnavailable = errors.New("verificación de Google no disponible")
 
 type Claims struct {
+	HostedDomain    string `json:"hd"`
 	Issuer          string `json:"iss"`
 	Audience        string `json:"aud"`
 	Subject         string `json:"sub"`

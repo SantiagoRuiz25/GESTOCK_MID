@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"GESTOCK_MID/ambito"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -60,9 +61,11 @@ func (c *AuthController) Login() {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-	if json.Unmarshal(c.Ctx.Input.RequestBody, &datos) != nil ||
-		len(datos.Email) > 254 || len(datos.Password) > 72 || datos.Email == "" || datos.Password == "" {
-		c.fallo(http.StatusBadRequest, "Indica un correo y una contraseña válidos.")
+	if json.Unmarshal(c.Ctx.Input.RequestBody, &datos) != nil || len(datos.Email) > 254 || len(datos.Password) > 72 || datos.Email == "" || datos.Password == "" {
+		c.fallo(400, "Indica un correo y una contraseña válidos.")
+		return
+	}
+	if !c.permitirIntentoLogin() {
 		return
 	}
 	db, err := orm.GetDB()
@@ -71,24 +74,46 @@ func (c *AuthController) Login() {
 		return
 	}
 	ctx := c.Ctx.Request.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		c.falloBD(err)
+		return
+	}
+	defer tx.Rollback()
+
 	var cuenta models.Cuenta
-	var hash string
 	var permisos pq.StringArray
-	err = db.QueryRowContext(ctx, `
-		SELECT u.id, u.nombre, u.correo, r.nombre, r.id, u.activo, u.contrasena_hash, u.permisos_modulos
-		FROM seguridad.usuario u JOIN seguridad.rol r ON r.id = u.id_rol
-		WHERE u.correo = $1 AND u.activo`, strings.ToLower(strings.TrimSpace(datos.Email))).
-		Scan(&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID, &cuenta.Activo, &hash, &permisos)
+	var hash string
+	var pendiente bool
+	err = tx.QueryRowContext(ctx, `
+ SELECT u.id,u.nombre,u.correo,r.nombre,r.id,u.activo,u.permisos_modulos,u.id_empresa,u.es_superadmin,
+ COALESCE((SELECT e.configurada FROM empresa.empresa e WHERE e.id=u.id_empresa),true),
+ u.contrasena_hash,u.verificacion_pendiente
+ FROM seguridad.usuario u JOIN seguridad.rol r ON r.id=u.id_rol
+ WHERE u.correo=$1 AND (u.activo OR u.verificacion_pendiente)
+ AND (u.es_superadmin OR EXISTS(SELECT 1 FROM empresa.empresa e WHERE e.id=u.id_empresa AND e.activo))
+ FOR UPDATE OF u`, strings.ToLower(strings.TrimSpace(datos.Email))).Scan(
+		&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID, &cuenta.Activo, &permisos,
+		&cuenta.EmpresaID, &cuenta.Superadmin, &cuenta.EmpresaConfigurada, &hash, &pendiente)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		c.falloBD(err)
 		return
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		// Igualar el coste de verificar una cuenta inexistente.
 		hash = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(datos.Password)) != nil || err != nil {
-		c.fallo(http.StatusUnauthorized, "Credenciales incorrectas.")
+		c.fallo(401, "Credenciales incorrectas o cuenta sin activar.")
+		return
+	}
+	// El registro sigue requiriendo verificación. Solo después de comprobar
+	// la contraseña se informa de una activación pendiente. Nunca se emite token.
+	if pendiente {
+		c.responder(403, map[string]any{"status": 403, "mensaje": "Completa la verificación de tu correo.", "erroresCampos": map[string]string{"verificacion": "pendiente"}})
+		return
+	}
+	if !cuenta.Activo {
+		c.fallo(401, "Credenciales incorrectas o cuenta sin activar.")
 		return
 	}
 	acceso, err := tokenNuevo()
@@ -105,28 +130,19 @@ func (c *AuthController) Login() {
 	if len(agente) > 512 {
 		agente = agente[:512]
 	}
-	resultado, err := db.ExecContext(ctx, `
-		INSERT INTO seguridad.sesion
-		    (id_usuario, token_hash, refresh_hash, navegador, acceso_expira_en, expira_en)
-		SELECT id, $2, $3, $4, now() + `+vencimientoAcceso+`, now() + `+vencimientoSesion+`
-		FROM seguridad.usuario WHERE id = $1 AND contrasena_hash = $5 AND activo FOR UPDATE`,
-		cuenta.ID, hashToken(acceso), hashToken(refresh), string(agente), hash)
+	_, err = tx.ExecContext(ctx, `INSERT INTO seguridad.sesion(id_usuario,token_hash,refresh_hash,navegador,acceso_expira_en,expira_en)
+ VALUES($1,$2,$3,$4,now()+`+vencimientoAcceso+`,now()+`+vencimientoSesion+`)`, cuenta.ID, hashToken(acceso), hashToken(refresh), string(agente))
 	if err != nil {
 		c.falloBD(err)
 		return
 	}
-	cantidad, err := resultado.RowsAffected()
-	if err != nil {
+	if err = tx.Commit(); err != nil {
 		c.falloBD(err)
 		return
 	}
-	if cantidad != 1 {
-		c.fallo(http.StatusUnauthorized, "Credenciales incorrectas.")
-		return
-	}
-	cuenta.Permisos = permisosEfectivos(cuenta.Rol, permisos)
+	cuenta.Permisos = permisosCuenta(cuenta.Rol, permisos, cuenta.Superadmin)
 	cuenta.PermisosPersonalizados = cuenta.Rol != "Administrador" && permisos != nil
-	c.responder(http.StatusOK, map[string]any{"accessToken": acceso, "refreshToken": refresh, "usuario": cuenta})
+	c.responder(200, map[string]any{"accessToken": acceso, "refreshToken": refresh, "usuario": cuenta})
 }
 
 func (c *AuthController) Refresh() {
@@ -151,7 +167,7 @@ func (c *AuthController) Refresh() {
 		SET token_hash = $1, acceso_expira_en = now() + `+vencimientoAcceso+`, ultima_actividad = now()
 		FROM seguridad.usuario u
 		WHERE s.refresh_hash = $2 AND s.revocada_en IS NULL AND s.expira_en > now()
-		  AND u.id = s.id_usuario AND u.activo
+		  AND u.id = s.id_usuario AND u.activo AND (u.es_superadmin OR EXISTS (SELECT 1 FROM empresa.empresa e WHERE e.id=u.id_empresa AND e.activo))
 		RETURNING s.id`, hashToken(acceso), hashToken(refresh)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		c.fallo(http.StatusUnauthorized, "La sesión expiró.")
@@ -180,7 +196,7 @@ func (c *AuthController) autenticar() (*sql.DB, int64, int, string, bool) {
 			FROM seguridad.usuario u JOIN seguridad.rol r ON r.id = u.id_rol
 			WHERE s.token_hash = $1 AND s.revocada_en IS NULL
 			  AND s.expira_en > now() AND s.acceso_expira_en > now()
-			  AND u.id = s.id_usuario AND u.activo
+			  AND u.id = s.id_usuario AND u.activo AND (u.es_superadmin OR EXISTS (SELECT 1 FROM empresa.empresa e WHERE e.id=u.id_empresa AND e.activo))
 			RETURNING s.id, u.id, r.nombre`, hashToken(token)).Scan(&sesionID, &usuarioID, &rol)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -206,6 +222,21 @@ func (c *AuthController) CrearUsuario() {
 	var datos models.AltaCuenta
 	if json.Unmarshal(c.Ctx.Input.RequestBody, &datos) != nil {
 		c.fallo(http.StatusBadRequest, "El cuerpo debe ser JSON válido.")
+		return
+	}
+	a := ambito.De(c.Ctx.Request.Context())
+	if !a.Super {
+		datos.EmpresaID = a.Empresa
+		if !rolEmpleado(datos.Rol, datos.RolID) {
+			c.fallo(403, "Solo puedes crear empleados de tu empresa.")
+			return
+		}
+	} else if datos.EmpresaID <= 0 {
+		c.fallo(400, "Selecciona la empresa del usuario.")
+		return
+	}
+	if datos.EmpresaID <= 0 {
+		c.fallo(403, "No hay empresa asignada.")
 		return
 	}
 	if !c.prepararEnvioVerificacion() {
@@ -247,10 +278,10 @@ func (c *AuthController) ListarUsuarios() {
 	}
 	rows, err := db.QueryContext(c.Ctx.Request.Context(), `
 		SELECT u.id, u.nombre, u.correo, r.nombre, r.id, u.activo,
-		       u.verificacion_pendiente, u.correo_verificado_en, u.permisos_modulos,
+		       u.verificacion_pendiente, u.correo_verificado_en, u.permisos_modulos,u.id_empresa,u.es_superadmin,
 		       (SELECT count(*) FROM seguridad.sesion s WHERE s.id_usuario = u.id
 		          AND s.revocada_en IS NULL AND s.expira_en > now())
-		FROM seguridad.usuario u JOIN seguridad.rol r ON r.id = u.id_rol ORDER BY u.id`)
+		FROM seguridad.usuario u JOIN seguridad.rol r ON r.id = u.id_rol WHERE ($1 OR (u.id_empresa=$2 AND NOT u.es_superadmin)) ORDER BY u.id`, ambito.De(c.Ctx.Request.Context()).Super, ambito.De(c.Ctx.Request.Context()).Empresa)
 	if err != nil {
 		c.falloBD(err)
 		return
@@ -267,11 +298,11 @@ func (c *AuthController) ListarUsuarios() {
 		var cuenta usuarioGestion
 		var permisos pq.StringArray
 		if err := rows.Scan(&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID,
-			&cuenta.Activo, &cuenta.VerificacionPendiente, &cuenta.CorreoVerificadoEn, &permisos, &cuenta.SesionesActivas); err != nil {
+			&cuenta.Activo, &cuenta.VerificacionPendiente, &cuenta.CorreoVerificadoEn, &permisos, &cuenta.EmpresaID, &cuenta.Superadmin, &cuenta.SesionesActivas); err != nil {
 			c.falloBD(err)
 			return
 		}
-		cuenta.Permisos = permisosEfectivos(cuenta.Rol, permisos)
+		cuenta.Permisos = permisosCuenta(cuenta.Rol, permisos, cuenta.Superadmin)
 		cuenta.PermisosPersonalizados = cuenta.Rol != "Administrador" && permisos != nil
 		cuentas = append(cuentas, cuenta)
 	}
@@ -407,6 +438,17 @@ func (c *AuthController) usuarioEditable() (*sql.DB, int, bool) {
 		c.fallo(http.StatusForbidden, "Esta operación requiere otra cuenta administradora.")
 		return nil, 0, false
 	}
+	a := ambito.De(c.Ctx.Request.Context())
+	var permitido bool
+	err = db.QueryRowContext(c.Ctx.Request.Context(), `SELECT EXISTS(SELECT 1 FROM seguridad.usuario u JOIN seguridad.rol r ON r.id=u.id_rol WHERE u.id=$1 AND NOT u.es_superadmin AND ($2 OR (u.id_empresa=$3 AND r.nombre<>'Administrador')))`, id, a.Super, a.Empresa).Scan(&permitido)
+	if err != nil {
+		c.falloBD(err)
+		return nil, 0, false
+	}
+	if !permitido {
+		c.fallo(404, "Usuario no disponible.")
+		return nil, 0, false
+	}
 	return db, id, true
 }
 
@@ -422,6 +464,14 @@ func (c *AuthController) ActualizarUsuario() {
 	}
 	if json.Unmarshal(c.Ctx.Input.RequestBody, &datos) != nil || (datos.RolID <= 0 && strings.TrimSpace(datos.Rol) == "") {
 		c.fallo(http.StatusBadRequest, "Indica un nombre, correo y rol válidos.")
+		return
+	}
+	a := ambito.De(c.Ctx.Request.Context())
+	if !a.Super {
+		datos.EmpresaID = 0
+	}
+	if !a.Super && !rolEmpleado(datos.Rol, datos.RolID) {
+		c.fallo(403, "No puedes otorgar ese rol.")
 		return
 	}
 	nombre, correo, valido := models.NormalizarIdentidad(datos.Nombre, datos.Email)
@@ -441,6 +491,8 @@ func (c *AuthController) ActualizarUsuario() {
 	err := db.QueryRowContext(c.Ctx.Request.Context(), `
 		WITH editado AS (
 			UPDATE seguridad.usuario u SET nombre = $2, correo = $3, id_rol = r.id,
+ google_sub=CASE WHEN u.correo<>$3 THEN NULL ELSE u.google_sub END,
+ id_empresa=CASE WHEN $8 AND u.id_empresa IS NULL THEN NULLIF($10,0) ELSE u.id_empresa END,
  permisos_modulos = CASE WHEN r.nombre = 'Administrador' THEN NULL WHEN $6 THEN $7::text[] WHEN r.id <> u.id_rol THEN NULL ELSE u.permisos_modulos END,
 			  activo = CASE WHEN u.correo <> $3 THEN false ELSE u.activo END,
 			  verificacion_pendiente = CASE WHEN u.correo <> $3 THEN (u.activo OR u.verificacion_pendiente) ELSE u.verificacion_pendiente END,
@@ -451,7 +503,7 @@ func (c *AuthController) ActualizarUsuario() {
 			  verificacion_solicitado_en = CASE WHEN u.correo <> $3 THEN NULL ELSE u.verificacion_solicitado_en END,
 			  verificacion_ventana_inicio = CASE WHEN u.correo <> $3 THEN NULL ELSE u.verificacion_ventana_inicio END,
 			  verificacion_solicitudes = CASE WHEN u.correo <> $3 THEN 0 ELSE u.verificacion_solicitudes END
-			FROM seguridad.rol r WHERE u.id = $1 AND (($4 > 0 AND r.id = $4) OR ($4 <= 0 AND r.nombre = $5))
+			FROM seguridad.rol r WHERE u.id = $1 AND NOT u.es_superadmin AND ($8 OR (u.id_empresa=$9 AND u.id_rol NOT IN (SELECT id FROM seguridad.rol WHERE nombre='Administrador'))) AND ($10=0 OR ($8 AND EXISTS (SELECT 1 FROM empresa.empresa e WHERE e.id=$10 AND e.activo))) AND (($4 > 0 AND r.id = $4) OR ($4 <= 0 AND r.nombre = $5))
 			RETURNING u.id, u.nombre, u.correo, r.nombre AS rol, r.id AS rol_id, u.activo
 		), revocadas AS (
 			UPDATE seguridad.sesion SET revocada_en = now()
@@ -460,7 +512,7 @@ func (c *AuthController) ActualizarUsuario() {
 			DELETE FROM seguridad.recuperacion_contrasena
 			WHERE id_usuario IN (SELECT id FROM editado WHERE NOT activo)
 		)
-		SELECT id, nombre, correo, rol, rol_id, activo FROM editado`, id, nombre, correo, datos.RolID, strings.TrimSpace(datos.Rol), datos.Personalizar != nil, permisos).
+		SELECT id, nombre, correo, rol, rol_id, activo FROM editado`, id, nombre, correo, datos.RolID, strings.TrimSpace(datos.Rol), datos.Personalizar != nil, permisos, a.Super, a.Empresa, datos.EmpresaID).
 		Scan(&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID, &cuenta.Activo)
 	var pgError *pq.Error
 	switch {
@@ -483,12 +535,12 @@ func (c *AuthController) DesactivarUsuario() {
 	var actualizado int
 	err := db.QueryRowContext(c.Ctx.Request.Context(), `
 		WITH desactivado AS (
-			UPDATE seguridad.usuario SET activo = false, verificacion_pendiente = false, verificacion_codigo_hash = NULL WHERE id = $1 RETURNING id
+			UPDATE seguridad.usuario SET activo = false, verificacion_pendiente = false, verificacion_codigo_hash = NULL WHERE id = $1 AND NOT es_superadmin AND ($2 OR (id_empresa=$3 AND id_rol NOT IN (SELECT id FROM seguridad.rol WHERE nombre='Administrador'))) RETURNING id
 		), revocadas AS (
 			UPDATE seguridad.sesion SET revocada_en = now()
 			WHERE id_usuario IN (SELECT id FROM desactivado) AND revocada_en IS NULL
 		)
-		SELECT id FROM desactivado`, id).Scan(&actualizado)
+		SELECT id FROM desactivado`, id, ambito.De(c.Ctx.Request.Context()).Super, ambito.De(c.Ctx.Request.Context()).Empresa).Scan(&actualizado)
 	if errors.Is(err, sql.ErrNoRows) {
 		c.fallo(http.StatusNotFound, "El usuario no existe.")
 		return
@@ -498,4 +550,15 @@ func (c *AuthController) DesactivarUsuario() {
 		return
 	}
 	c.responder(http.StatusOK, map[string]bool{"Success": true})
+}
+
+func rolEmpleado(rol string, id int) bool {
+	if id > 0 {
+		return false
+	}
+	switch strings.TrimSpace(rol) {
+	case "Operario", "Operador", "Supervisor", "Auditor", "Técnico de Mantenimiento", "Técnico Mantenimiento":
+		return true
+	}
+	return false
 }

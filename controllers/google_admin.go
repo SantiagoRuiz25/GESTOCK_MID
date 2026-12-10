@@ -76,6 +76,8 @@ func (c *AuthController) GoogleLogin() {
 	var d struct {
 		Credential string `json:"credential"`
 		Password   string `json:"password"`
+		Empresa    string `json:"empresa"`
+		Nombre     string `json:"nombre"`
 	}
 	if !strings.HasPrefix(c.Ctx.Request.Header.Get("Content-Type"), "application/json") || json.Unmarshal(c.Ctx.Input.RequestBody, &d) != nil || len(d.Credential) > 16000 || len(d.Password) > 72 {
 		c.fallo(400, "Solicitud de Google inválida.")
@@ -114,10 +116,48 @@ func (c *AuthController) GoogleLogin() {
 	var sub sql.NullString
 	var permisos pq.StringArray
 	err = tx.QueryRowContext(ctx, `
- SELECT u.id,u.nombre,u.correo,r.nombre,r.id,u.activo,u.contrasena_hash,u.permisos_modulos,u.google_sub
+ SELECT u.id,u.nombre,u.correo,r.nombre,r.id,u.activo,u.contrasena_hash,u.permisos_modulos,u.google_sub,u.id_empresa,u.es_superadmin,COALESCE((SELECT e.configurada FROM empresa.empresa e WHERE e.id=u.id_empresa),true)
  FROM seguridad.usuario u JOIN seguridad.rol r ON r.id=u.id_rol
- WHERE u.correo=$1 AND u.activo AND NOT u.verificacion_pendiente AND r.nombre='Administrador'
- FOR UPDATE OF u`, correo).Scan(&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID, &cuenta.Activo, &hash, &permisos, &sub)
+ WHERE u.correo=$1 AND u.activo AND NOT u.verificacion_pendiente AND r.nombre='Administrador' AND (u.es_superadmin OR EXISTS (SELECT 1 FROM empresa.empresa e WHERE e.id=u.id_empresa AND e.activo))
+ FOR UPDATE OF u`, correo).Scan(&cuenta.ID, &cuenta.Nombre, &cuenta.Email, &cuenta.Rol, &cuenta.RolID, &cuenta.Activo, &hash, &permisos, &sub, &cuenta.EmpresaID, &cuenta.Superadmin, &cuenta.EmpresaConfigurada)
+	if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(d.Empresa) != "" {
+		if !c.permitirRegistro() {
+			return
+		}
+		// Google es autoridad del correo Gmail o dominio Workspace. No vinculamos cuentas existentes automáticamente.
+		if !strings.HasSuffix(correo, "@gmail.com") && claims.HostedDomain == "" {
+			c.fallo(403, "Registra este correo mediante verificación por correo.")
+			return
+		}
+		nombre, _, valido := models.NormalizarIdentidad(d.Nombre, correo)
+		empresa := strings.TrimSpace(d.Empresa)
+		if !valido || len(empresa) > 200 {
+			c.fallo(400, "Indica tu nombre y empresa.")
+			return
+		}
+		secreto, e := tokenNuevo()
+		if e != nil {
+			c.falloBD(e)
+			return
+		}
+		h, e := bcrypt.GenerateFromPassword([]byte(secreto), bcrypt.DefaultCost)
+		if e != nil {
+			c.falloBD(e)
+			return
+		}
+		cuenta, e = registrarEmpresa(ctx, tx, nombre, correo, empresa, string(h), "", claims.Subject, nil)
+		if e != nil {
+			var pg *pq.Error
+			if errors.As(e, &pg) && pg.Code == "23505" {
+				c.fallo(409, "Ya existe una cuenta. Inicia sesión o recupera tu contraseña.")
+				return
+			}
+			c.falloBD(e)
+			return
+		}
+		sub = sql.NullString{String: claims.Subject, Valid: true}
+		err = nil
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		c.fallo(403, "Google está reservado para cuentas administradoras activas.")
 		return
@@ -169,6 +209,6 @@ func (c *AuthController) GoogleLogin() {
 		c.falloBD(err)
 		return
 	}
-	cuenta.Permisos = permisosEfectivos(cuenta.Rol, permisos)
+	cuenta.Permisos = permisosCuenta(cuenta.Rol, permisos, cuenta.Superadmin)
 	c.responder(200, map[string]any{"accessToken": acceso, "refreshToken": refresh, "usuario": cuenta})
 }
